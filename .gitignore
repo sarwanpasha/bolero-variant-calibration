@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+.ipynb_checkpoints/
+.DS_Store
+data/*.tbi
+data/gtex_blood.feather
+data/onek1k_cd4_tcm.feather
+data/zeng2024_enformer_cache.parquet
