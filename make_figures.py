@@ -171,18 +171,72 @@ def fig_ablation(res):
     plt.close(fig)
 
 
+BOXES = []  # (patch, [text artists], label) recorded for the overflow check
+
+
 def box(ax, x, y, w, h, title, body, fc, ec, title_fs=19, body_fs=16.5):
-    ax.add_patch(FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0.02,rounding_size=0.18",
-                                fc=fc, ec=ec, lw=2.6))
+    """Draw a rounded box with a bold title and body, stacked and vertically centered.
+
+    Text positions are computed from the rendered text extents, so the content
+    always sits inside the box; check_box_overflow() verifies the margins.
+    """
+    patch = FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0.02,rounding_size=0.18",
+                           fc=fc, ec=ec, lw=2.6)
+    ax.add_patch(patch)
+    fig = ax.figure
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    inv = ax.transData.inverted()
+
+    def height_units(t):
+        bb = t.get_window_extent(renderer)
+        (_, y0), (_, y1) = inv.transform([(bb.x0, bb.y0), (bb.x1, bb.y1)])
+        return y1 - y0
+
+    cx = x + w / 2
+    texts = []
+    t_title = ax.text(cx, 0, title, ha="center", va="top", fontsize=title_fs,
+                      fontweight="bold", linespacing=1.3)
+    texts.append(t_title)
+    h_title = height_units(t_title)
     if body:
-        ax.text(x + w / 2, y + h - 0.38, title, ha="center", va="top", fontsize=title_fs,
-                fontweight="bold", linespacing=1.3)
-        title_h = 0.62 * (title.count("\n") + 1) + 0.3
-        ax.text(x + w / 2, y + (h - title_h) / 2, body, ha="center", va="center",
-                fontsize=body_fs, linespacing=1.5)
+        gap = 0.32
+        t_body = ax.text(cx, 0, body, ha="center", va="top", fontsize=body_fs, linespacing=1.5)
+        texts.append(t_body)
+        h_body = height_units(t_body)
+        total = h_title + gap + h_body
+        top = y + h / 2 + total / 2
+        t_title.set_position((cx, top))
+        t_body.set_position((cx, top - h_title - gap))
     else:
-        ax.text(x + w / 2, y + h / 2, title, ha="center", va="center", fontsize=title_fs,
-                fontweight="bold", linespacing=1.4)
+        t_title.set_va("center")
+        t_title.set_position((cx, y + h / 2))
+    BOXES.append((patch, texts, title.replace("\n", " ")))
+    return patch
+
+
+def check_box_overflow(fig, ax, min_margin=0.18):
+    """Assert every recorded text lies inside its box with at least min_margin data units."""
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    inv = ax.transData.inverted()
+    problems = []
+    for patch, texts, label in BOXES:
+        px, py = patch.get_x(), patch.get_y()
+        pw, ph = patch.get_width(), patch.get_height()
+        for t in texts:
+            bb = t.get_window_extent(renderer)
+            (x0, y0), (x1, y1) = inv.transform([(bb.x0, bb.y0), (bb.x1, bb.y1)])
+            margins = {"left": x0 - px, "right": px + pw - x1, "bottom": y0 - py, "top": py + ph - y1}
+            worst = min(margins.values())
+            status = "OK " if worst >= min_margin else "BAD"
+            print(f"  [{status}] {label:45s} | " + " ".join(f"{k}={v:.2f}" for k, v in margins.items())
+                  + f" | text: {t.get_text().splitlines()[0][:40]}")
+            if worst < min_margin:
+                problems.append((label, t.get_text(), margins))
+    if problems:
+        raise SystemExit(f"Text overflow/insufficient margin in {len(problems)} text element(s)")
+    print("  All box text has clear margins on all four sides.")
 
 
 def arrow(ax, pts, color="#333333"):
@@ -195,65 +249,68 @@ def arrow(ax, pts, color="#333333"):
 
 
 def fig_architecture():
-    fig, ax = plt.subplots(figsize=(24, 15.5), dpi=300)
-    ax.set_xlim(0, 24)
-    ax.set_ylim(0, 15.5)
+    BOXES.clear()
+    fig, ax = plt.subplots(figsize=(25, 16), dpi=300)
+    ax.set_xlim(0, 25)
+    ax.set_ylim(0, 16)
     ax.axis("off")
-    ax.text(12, 15.0, "CS-CVC: Cell-State and Context-Aware Variant Calibration",
+    ax.text(12.5, 15.45, "CS-CVC: Cell-State and Context-Aware Variant Calibration",
             ha="center", va="center", fontsize=30, fontweight="bold")
 
     # Row y-centers
-    top, mid, bot = 12.0, 7.6, 3.2
+    top, mid, bot = 12.3, 7.8, 3.3
 
     # Column 1: inputs
-    box(ax, 0.5, top - 1.6, 6.3, 3.2, "Sequence-to-Function Tracks",
+    box(ax, 0.5, top - 1.7, 6.6, 3.4, "Sequence-to-Function Tracks",
         "Enformer 1000G PC20\n(|PC0| ... |PC19|, L1, L2, max,\ntrack entropy, max/L2 ratio)\n+ CADD v1.7 RegSeq0-7, RawScore",
         "#e8f1fa", "#2b8cbe")
-    box(ax, 0.5, mid - 1.6, 6.3, 3.2, "Cell-State Context",
+    box(ax, 0.5, mid - 1.7, 6.6, 3.4, "Cell-State Context",
         "Neuron vs. Glia indicator,\ninteracted with every sequence\nand annotation feature",
         "#fde9d9", "#d95f02")
-    box(ax, 0.5, bot - 1.6, 6.3, 3.2, "Genomic / Epigenomic / GC Context",
+    box(ax, 0.5, bot - 1.7, 6.6, 3.4, "Genomic / Epigenomic /\nGC Context",
         "Consequence, regulatory class,\npeak summit & TSS distance,\nENCODE DNase & histone marks,\nphyloP / GERP, GC, CpG, gnomAD MAF",
         "#e9f6ee", "#1b9e77")
 
     # Merge bus
-    bus_x = 7.6
+    bus_x = 7.8
     for yc in (top, mid, bot):
-        ax.plot([6.8, bus_x], [yc, yc], color="#333333", lw=3.0)
+        ax.plot([7.1, bus_x], [yc, yc], color="#333333", lw=3.0)
     ax.plot([bus_x, bus_x], [bot, top], color="#333333", lw=3.0)
     ax.scatter([bus_x], [mid], s=110, color="#333333", zorder=5)
 
     # Column 2: two models
-    box(ax, 8.8, top - 1.5, 5.6, 3.0, "Cell-State-Conditioned\nLogistic Model",
+    box(ax, 8.9, top - 1.6, 5.7, 3.2, "Cell-State-Conditioned\nLogistic Model",
         "Regularized linear model with\nfeature x cell-state interactions",
         "#f4f0fa", "#7570b3")
-    box(ax, 8.8, bot - 1.5, 5.6, 3.0, "Gradient Boosting Model",
+    box(ax, 8.9, bot - 1.6, 5.7, 3.2, "Gradient Boosting Model",
         "Histogram gradient boosting\nfor nonlinear context interactions",
         "#f4f0fa", "#7570b3")
-    arrow(ax, [(bus_x, top), (8.8, top)])
-    arrow(ax, [(bus_x, bot), (8.8, bot)])
+    arrow(ax, [(bus_x, top), (8.9, top)])
+    arrow(ax, [(bus_x, bot), (8.9, bot)])
 
     # Column 3: ensemble (centered)
-    box(ax, 15.3, mid - 1.5, 3.6, 3.0, "Ensemble Logit",
+    box(ax, 15.5, mid - 1.6, 3.8, 3.2, "Ensemble Logit",
         "0.55 x logit(p_linear)\n+\n0.45 x logit(p_GBM)",
         "#fff6cc", "#b58900", title_fs=20, body_fs=17)
-    arrow(ax, [(14.4, top), (17.1, top), (17.1, mid + 1.5)])
-    arrow(ax, [(14.4, bot), (17.1, bot), (17.1, mid - 1.5)])
+    arrow(ax, [(14.6, top), (17.4, top), (17.4, mid + 1.6)])
+    arrow(ax, [(14.6, bot), (17.4, bot), (17.4, mid - 1.6)])
 
     # Column 4: calibration + output
-    box(ax, 19.4, top - 2.0, 4.4, 4.0, "Hierarchical\nEmpirical-Bayes\nBeta Calibration",
+    box(ax, 20.0, top - 2.35, 4.7, 4.7, "Hierarchical\nEmpirical-Bayes\nBeta Calibration",
         "logit(p_cal) =\n(a0 + ag) + (b0 + bg) log p\n- (c0 + cg) log(1 - p)\n\ng = Tissue x Consequence\nL2 shrinkage on offsets",
         "#fbe4ec", "#c2185b", title_fs=18.5, body_fs=15.5)
-    box(ax, 19.4, bot - 1.8, 4.4, 3.6, "Calibrated Causal\nProbability",
+    box(ax, 20.0, bot - 1.9, 4.7, 3.8, "Calibrated Causal\nProbability",
         "Chromosome-held-out CV:\nAUROC, AUPRC,\nBrier, NLL, ECE,\nsubgroup gaps",
         "#eeeeee", "#444444", title_fs=18.5, body_fs=16.5)
-    arrow(ax, [(18.9, mid), (19.15, mid), (19.15, top), (19.4, top)])
-    arrow(ax, [(21.6, top - 2.0), (21.6, bot + 1.8)])
+    arrow(ax, [(19.3, mid), (19.65, mid), (19.65, top), (20.0, top)])
+    arrow(ax, [(22.35, top - 2.35), (22.35, bot + 1.9)])
 
-    ax.text(12, 0.55,
+    ax.text(12.5, 0.55,
             "Inner chromosome-grouped cross-fitting produces out-of-fold training probabilities for the calibrator, "
             "so calibration never sees in-sample predictions.",
             ha="center", va="center", fontsize=18, style="italic", color="#333333")
+    print("Flowchart box margin check (data units):")
+    check_box_overflow(fig, ax)
     fig.savefig(FIG_DIR / "architecture_flowchart.png", dpi=300, bbox_inches="tight", pad_inches=0.35)
     plt.close(fig)
 
